@@ -76,7 +76,7 @@ Relative paths for `server_name`, private key locations, and the media `base_pat
 | --- | --- |
 | Accounts | Local accounts, deactivation flags, display names, avatars, and the administrator list (written to `admins_list` in the generated configuration) |
 | Devices & Sessions | Device metadata, access tokens (with reverse indices), and device list versions |
-| Account Data | Global and room-specific account data |
+| Account Data | Global and room-specific account data; normalizes legacy Dendrite `m.push_rules` entries missing `pattern` fields |
 | Push | Pushers and the mapping of `pushkey` to devices |
 | 3PID | Bidirectional mapping between email addresses and localparts |
 | Registration | Registration tokens |
@@ -153,3 +153,4 @@ Key modules:
 - `matrix_dtc/config.py`: Loading Dendrite configurations and generating the Continuwuity TOML file.
 - `matrix_dtc/migrate_*.py`: Individual migration modules.
 - `matrix_dtc/verify.py`: Post-migration consistency verification.
+- `matrix_dtc/push_rules.py`: Compatibility normalization and validation for `m.push_rules`.

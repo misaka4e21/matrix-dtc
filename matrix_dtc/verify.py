@@ -11,6 +11,12 @@ from .config import ed25519_pkcs8_der_v1
 from .context import MigrationContext
 from .encoding import SEP, state_hash, u64
 from .migrate_global import DATABASE_VERSION, MIGRATION_MARKERS
+from .push_rules import (
+    PUSH_RULES_EVENT_TYPE,
+    account_data_event_type,
+    account_data_user_id,
+    validate_push_rules_content,
+)
 from .store import JsonlStore, MapStore
 
 
@@ -154,6 +160,36 @@ def verify_migration(
             admin_ok,
             f"admin room {admin_room!r}, alias #admins:{ctx.server_name}",
         )
+
+    push_rules_checked = 0
+    push_rules_bad = 0
+    for key, raw in _iter_items(store, "roomuserdataid_accountdata"):
+        if account_data_event_type(key) != PUSH_RULES_EVENT_TYPE.encode("utf-8"):
+            continue
+        push_rules_checked += 1
+        ctx.progress("push_rules events verified", push_rules_checked, every=1000)
+        user_id = account_data_user_id(key)
+        try:
+            event = json.loads(raw)
+        except (UnicodeDecodeError, ValueError) as exc:
+            push_rules_bad += 1
+            issues.append(f"m.push_rules for {user_id} is invalid JSON: {exc}")
+            continue
+        if not isinstance(event, dict) or event.get("type") != PUSH_RULES_EVENT_TYPE:
+            push_rules_bad += 1
+            issues.append(f"m.push_rules for {user_id} has an invalid event wrapper")
+            continue
+        errors = validate_push_rules_content(event.get("content"))
+        if errors:
+            push_rules_bad += 1
+            issues.append(
+                f"m.push_rules for {user_id} is incompatible: " + "; ".join(errors)
+            )
+    check(
+        "push_rules_compatibility",
+        push_rules_bad == 0,
+        f"{push_rules_checked} events checked, {push_rules_bad} invalid",
+    )
 
     diffs: dict[int, tuple[int, list[bytes], list[bytes]]] = {}
     for key, value in _iter_items(store, "shortstatehash_statediff"):

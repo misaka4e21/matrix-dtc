@@ -21,6 +21,11 @@ from .encoding import (
     tuple_key,
     u64,
 )
+from .push_rules import (
+    PUSH_RULES_EVENT_TYPE,
+    normalize_push_rules_content,
+    validate_push_rules_content,
+)
 
 
 def _row_get(row: dict[str, Any], *names: str, default: Any = None) -> Any:
@@ -203,6 +208,20 @@ def migrate_account_data(ctx: MigrationContext) -> None:
                 f"invalid account data JSON for {user_id} room={room_id!r} type={event_type!r}"
             )
             continue
+
+        if event_type == PUSH_RULES_EVENT_TYPE:
+            content, fixes = normalize_push_rules_content(content, user_id)
+            if fixes:
+                ctx.count("push_rules_repaired")
+                for fix in fixes:
+                    ctx.detail(f"m.push_rules {user_id}: {fix}")
+            validation_errors = validate_push_rules_content(content)
+            if validation_errors:
+                ctx.count("push_rules_unfixable")
+                ctx.warn(
+                    f"m.push_rules for {user_id} still has unsupported fields: "
+                    + "; ".join(validation_errors)
+                )
 
         event = {"type": event_type, "content": content}
         count = ctx.next_id()

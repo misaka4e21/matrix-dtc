@@ -89,7 +89,7 @@ server_name、私钥路径和媒体 base_path 的相对路径同样按 --dendrit
 | --- | --- |
 | 账号 | 本地账号、停用标记、显示名、头像、管理员列表（写入生成配置的 admins_list） |
 | 设备与会话 | 设备元数据、访问令牌及其反向索引、设备列表版本 |
-| 账号数据 | 全局与房间账号数据 |
+| 账号数据 | 全局与房间账号数据；自动修复旧版 Dendrite `m.push_rules` 缺失 `pattern` 字段 |
 | 推送 | Pusher、pushkey 到设备映射 |
 | 3PID | 邮箱与 localpart 的双向映射 |
 | 注册 | 注册令牌 |
@@ -179,3 +179,4 @@ guest_access、name、topic 和 canonical_alias 状态事件。服务器用户 @
 - matrix_dtc/config.py：Dendrite 配置加载与 Continuwuity TOML 生成
 - matrix_dtc/migrate_*.py：各迁移模块
 - matrix_dtc/verify.py：迁移后一致性校验
+- matrix_dtc/push_rules.py：m.push_rules 兼容性修复与校验

@@ -82,6 +82,38 @@ def _event_json(
     return json.dumps(obj, separators=(",", ":"))
 
 
+def _legacy_push_rules_event() -> dict:
+    return {
+        "type": "m.push_rules",
+        "content": {
+            "global": {
+                "override": [
+                    {
+                        "rule_id": ".m.rule.tombstone",
+                        "default": True,
+                        "enabled": True,
+                        "conditions": [
+                            {"kind": "event_match", "key": "state_key"}
+                        ],
+                        "actions": ["notify"],
+                    }
+                ],
+                "content": [
+                    {
+                        "rule_id": ".m.rule.contains_user_name",
+                        "default": True,
+                        "enabled": True,
+                        "conditions": [
+                            {"kind": "event_match", "key": "content.body"}
+                        ],
+                        "actions": ["notify"],
+                    }
+                ],
+            }
+        },
+    }
+
+
 class FakeDeployment:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -218,6 +250,64 @@ class FakeDeployment:
             [
                 ("alice", SERVER, "", "m.direct", json.dumps({"@bob:example.org": [ROOM_ID]})),
                 ("alice", SERVER, ROOM_ID, "m.fully_read", json.dumps({"event_id": "$msg"})),
+                (
+                    "alice",
+                    SERVER,
+                    "",
+                    "m.push_rules",
+                    json.dumps(
+                        {
+                            "global": {
+                                "override": [
+                                    {
+                                        "rule_id": ".m.rule.master",
+                                        "default": True,
+                                        "enabled": False,
+                                        "actions": [],
+                                    },
+                                    {
+                                        "rule_id": ".m.rule.tombstone",
+                                        "default": True,
+                                        "enabled": True,
+                                        "conditions": [
+                                            {
+                                                "kind": "event_match",
+                                                "key": "type",
+                                                "pattern": "m.room.tombstone",
+                                            },
+                                            {
+                                                "kind": "event_match",
+                                                "key": "state_key",
+                                            },
+                                        ],
+                                        "actions": ["notify"],
+                                    },
+                                ],
+                                "content": [
+                                    {
+                                        "rule_id": ".m.rule.contains_user_name",
+                                        "default": True,
+                                        "enabled": True,
+                                        "conditions": [
+                                            {
+                                                "kind": "event_match",
+                                                "key": "content.body",
+                                            }
+                                        ],
+                                        "actions": [
+                                            "notify",
+                                            {
+                                                "set_tweak": "sound",
+                                                "value": "default",
+                                            },
+                                            {"set_tweak": "highlight"},
+                                        ],
+                                    }
+                                ],
+                            }
+                        }
+                    ),
+                ),
             ],
         )
         conn.executemany(
@@ -577,6 +667,20 @@ class MigrationTests(unittest.TestCase):
             event = json.loads(store.maps["roomuserdataid_accountdata"][account_id])
             self.assertEqual(event["type"], "m.direct")
             self.assertIsInstance(event["content"], dict)
+
+            push_rules_key = b"" + SEP + ALICE.encode() + SEP + b"m.push_rules"
+            self.assertIn(push_rules_key, store.maps["roomusertype_roomuserdataid"])
+            push_rules_id = store.maps["roomusertype_roomuserdataid"][push_rules_key]
+            push_rules_event = json.loads(
+                store.maps["roomuserdataid_accountdata"][push_rules_id]
+            )
+            ruleset = push_rules_event["content"]["global"]
+            tombstone = ruleset["override"][1]
+            self.assertEqual(tombstone["conditions"][1]["pattern"], "")
+            content_rule = ruleset["content"][0]
+            self.assertEqual(content_rule["pattern"], "alice")
+            self.assertNotIn("conditions", content_rule)
+            self.assertEqual(ctx.stats["push_rules_repaired"], 1)
 
             # E2EE.
             self.assertIn(device_key, store.maps["keyid_key"])
@@ -1051,6 +1155,44 @@ conn.close()
         report = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertTrue(report["ok"])
 
+    def test_push_rules_normalizer(self) -> None:
+        from matrix_dtc.push_rules import (
+            normalize_push_rules_content,
+            validate_push_rules_content,
+        )
+
+        event = _legacy_push_rules_event()
+        original = event["content"]
+        normalized, changes = normalize_push_rules_content(original, ALICE)
+        self.assertTrue(changes)
+        self.assertTrue(validate_push_rules_content(original))
+        self.assertEqual(validate_push_rules_content(normalized), [])
+
+        ruleset = normalized["global"]
+        self.assertEqual(
+            ruleset["override"][0]["conditions"][0]["pattern"], ""
+        )
+        self.assertEqual(ruleset["content"][0]["pattern"], "alice")
+        self.assertNotIn("conditions", ruleset["content"][0])
+        # The input must not be mutated in place.
+        self.assertNotIn("pattern", original["global"]["content"][0])
+
+        custom = {
+            "global": {
+                "content": [
+                    {
+                        "rule_id": "custom_rule",
+                        "default": False,
+                        "enabled": True,
+                        "actions": ["notify"],
+                    }
+                ]
+            }
+        }
+        custom_normalized, _ = normalize_push_rules_content(custom, ALICE)
+        self.assertEqual(custom_normalized["global"]["content"][0]["pattern"], "")
+        self.assertEqual(validate_push_rules_content(custom_normalized), [])
+        self.assertTrue(validate_push_rules_content(["not", "an", "object"]))
 
 if __name__ == "__main__":
     unittest.main()
