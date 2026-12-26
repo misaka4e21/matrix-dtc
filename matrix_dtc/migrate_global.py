@@ -46,8 +46,13 @@ def initialize_global(ctx: MigrationContext, signing_key_id: str, seed: bytes) -
     ctx.put("global", b"version", u64(DATABASE_VERSION))
     for marker in MIGRATION_MARKERS:
         ctx.put("global", b(marker), b"")
+    ctx.detail(
+        f"global initialized: keypair=ed25519:{version}, "
+        f"database_version={DATABASE_VERSION}, migration_markers={len(MIGRATION_MARKERS)}"
+    )
 
 
 def finalize_global(ctx: MigrationContext) -> None:
     ctx.put("global", b"c", u64(ctx.counter.value))
     ctx.put("global", b"version", u64(DATABASE_VERSION))
+    ctx.detail(f"global finalized: counter={ctx.counter.value}, version={DATABASE_VERSION}")

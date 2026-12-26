@@ -716,6 +716,12 @@ def _process_room(
 
     ctx.migrated_rooms.add(room_id)
     ctx.count("rooms")
+    ctx.detail(
+        f"room {room_id}: events={len(accepted)} (+{len(rejected)} rejected), "
+        f"state_entries={len(current_state_records)}, "
+        f"joined={joined_count}, invited={invited_count}, "
+        f"extremities={len(extremities)}, encrypted={encrypted}"
+    )
 
 
 def _parse_alias(alias: str, server_name: str) -> tuple[str, str] | None:
@@ -734,7 +740,10 @@ def _migrate_aliases(ctx: MigrationContext, db: Any) -> None:
     if not db.has_table("roomserver_room_aliases"):
         return
     server_user = ctx.user_id("conduit", ctx.server_name)
+    processed = 0
     for row in db.iter_rows("roomserver_room_aliases"):
+        processed += 1
+        ctx.progress("alias rows", processed, every=500)
         alias = row.get("alias")
         room_id = row.get("room_id")
         creator = row.get("creator_id")
@@ -755,17 +764,25 @@ def _migrate_aliases(ctx: MigrationContext, db: Any) -> None:
         alias_id = b(str(room_id)) + SEP + u64(count)
         ctx.put("aliasid_alias", alias_id, b(full_alias))
         ctx.count("room_aliases")
+    ctx.detail(
+        f"aliases: rows={processed}, migrated={ctx.stats.get('room_aliases', 0)}"
+    )
 
 
 def _migrate_public_rooms(ctx: MigrationContext, db: Any) -> None:
     if not db.has_table("roomserver_published"):
         return
+    processed = 0
     for row in db.iter_rows("roomserver_published"):
+        processed += 1
         if row.get("published"):
             room_id = row.get("room_id")
             if room_id and str(room_id) in ctx.migrated_rooms:
                 ctx.put("publicroomids", b(str(room_id)), b"")
                 ctx.count("public_rooms")
+    ctx.detail(
+        f"published rooms: rows={processed}, public={ctx.stats.get('public_rooms', 0)}"
+    )
 
 
 def migrate_rooms(ctx: MigrationContext) -> None:
@@ -820,6 +837,12 @@ def migrate_rooms(ctx: MigrationContext) -> None:
         _migrate_public_rooms(ctx, db)
         return
 
+    ctx.detail(
+        f"roomserver preload: rooms={len(rooms_by_nid)}, "
+        f"state_snapshots={len(snapshot_blocks)}, "
+        f"membership_rows={sum(len(rows) for rows in memberships_by_room.values())}, "
+        f"invite_rows={sum(len(rows) for rows in invites_by_room.values())}"
+    )
     has_json = db.has_table("roomserver_event_json")
     event_json_expr = "j.event_json AS event_json" if has_json else "NULL AS event_json"
     join_clause = (
@@ -854,6 +877,11 @@ def migrate_rooms(ctx: MigrationContext) -> None:
                     memberships_by_room.get(current_room_nid, []),
                     invites_by_room.get(current_room_nid, {}),
                 )
+            ctx.progress(
+                "rooms processed",
+                ctx.stats.get("rooms", 0),
+                every=100,
+            )
             current_room_nid = room_nid
             current_rows = []
         current_rows.append(row)
@@ -871,6 +899,11 @@ def migrate_rooms(ctx: MigrationContext) -> None:
                 snapshot_blocks,
                 memberships_by_room.get(current_room_nid, []),
                 invites_by_room.get(current_room_nid, {}),
+            )
+            ctx.progress(
+                "rooms processed",
+                ctx.stats.get("rooms", 0),
+                every=100,
             )
 
     _migrate_aliases(ctx, db)

@@ -86,8 +86,11 @@ def _load_cross_signing(
 def migrate_device_and_cross_signing_keys(ctx: MigrationContext) -> None:
     ks = ctx.source.keyserver_db()
     signatures: dict[tuple[str, str], list[tuple[str, str, str]]] = defaultdict(list)
+    signature_rows = 0
     if ks.has_table("keyserver_cross_signing_sigs"):
         for row in ks.iter_rows("keyserver_cross_signing_sigs"):
+            signature_rows += 1
+            ctx.progress("cross-signing signature rows", signature_rows, every=1000)
             origin_user = row.get("origin_user_id")
             origin_key = row.get("origin_key_id")
             target_user = row.get("target_user_id")
@@ -100,8 +103,11 @@ def migrate_device_and_cross_signing_keys(ctx: MigrationContext) -> None:
             )
 
     # Device keys.
+    device_key_rows = 0
     if ks.has_table("keyserver_device_keys"):
         for row in ks.iter_rows("keyserver_device_keys"):
+            device_key_rows += 1
+            ctx.progress("device key rows", device_key_rows, every=500)
             user_id = row.get("user_id")
             device_id = row.get("device_id")
             key_json = row.get("key_json")
@@ -154,6 +160,12 @@ def migrate_device_and_cross_signing_keys(ctx: MigrationContext) -> None:
         matched += len(items)
     if matched:
         ctx.count("cross_signing_signatures_seen", matched)
+    ctx.detail(
+        f"device/cross-signing keys: device_key_rows={device_key_rows}, "
+        f"device_keys={ctx.stats.get('device_keys', 0)}, "
+        f"cross_signing_keys={ctx.stats.get('cross_signing_keys', 0)}, "
+        f"signature_rows={signature_rows}"
+    )
 
 
 def migrate_one_time_keys(ctx: MigrationContext) -> None:
@@ -161,7 +173,10 @@ def migrate_one_time_keys(ctx: MigrationContext) -> None:
     if not ks.has_table("keyserver_one_time_keys"):
         return
     touched_users: set[str] = set()
+    processed = 0
     for row in ks.iter_rows("keyserver_one_time_keys"):
+        processed += 1
+        ctx.progress("one-time key rows", processed, every=1000)
         user_id = row.get("user_id")
         device_id = row.get("device_id")
         key_id = row.get("key_id")
@@ -179,13 +194,19 @@ def migrate_one_time_keys(ctx: MigrationContext) -> None:
         ctx.count("one_time_keys")
     for user_id in touched_users:
         ctx.put("userid_lastonetimekeyupdate", b(user_id), u64(ctx.next_id()))
+    ctx.detail(
+        f"one-time keys: rows={processed}, migrated={ctx.stats.get('one_time_keys', 0)}, "
+        f"users={len(touched_users)}"
+    )
 
 
 def migrate_fallback_keys(ctx: MigrationContext) -> None:
     ks = ctx.source.keyserver_db()
     if not ks.has_table("keyserver_fallback_keys"):
         return
+    processed = 0
     for row in ks.iter_rows("keyserver_fallback_keys"):
+        processed += 1
         user_id = row.get("user_id")
         device_id = row.get("device_id")
         key_id = row.get("key_id")
@@ -205,13 +226,18 @@ def migrate_fallback_keys(ctx: MigrationContext) -> None:
         )
         ctx.put("fallbackkeyid_fallbackkey", key, value)
         ctx.count("fallback_keys")
+    ctx.detail(
+        f"fallback keys: rows={processed}, migrated={ctx.stats.get('fallback_keys', 0)}"
+    )
 
 
 def migrate_key_backups(ctx: MigrationContext) -> None:
     db = ctx.source.db("userapi")
     deleted_versions: set[tuple[str, str]] = set()
+    version_rows = 0
     if db.has_table("userapi_key_backup_versions"):
         for row in db.iter_rows("userapi_key_backup_versions"):
+            version_rows += 1
             user_id = row.get("user_id")
             version_raw = row.get("version")
             if not user_id or version_raw is None:
@@ -231,8 +257,11 @@ def migrate_key_backups(ctx: MigrationContext) -> None:
             ctx.put("backupid_etag", key, u64(ctx.next_id()))
             ctx.count("key_backup_versions")
 
+    backup_rows = 0
     if db.has_table("userapi_key_backups"):
         for row in db.iter_rows("userapi_key_backups"):
+            backup_rows += 1
+            ctx.progress("key backup session rows", backup_rows, every=1000)
             user_id = row.get("user_id")
             version_raw = row.get("version")
             room_id = row.get("room_id")
@@ -263,13 +292,22 @@ def migrate_key_backups(ctx: MigrationContext) -> None:
             )
             ctx.put("backupkeyid_backup", key, json_bytes(data))
             ctx.count("key_backup_sessions")
+    ctx.detail(
+        f"key backups: version_rows={version_rows}, "
+        f"versions={ctx.stats.get('key_backup_versions', 0)}, "
+        f"session_rows={backup_rows}, "
+        f"sessions={ctx.stats.get('key_backup_sessions', 0)}"
+    )
 
 
 def migrate_key_changes(ctx: MigrationContext) -> None:
     ks = ctx.source.keyserver_db()
     seen_users: set[str] = set()
+    change_rows = 0
     if ks.has_table("keyserver_key_changes"):
         for row in ks.iter_rows("keyserver_key_changes", "change_id"):
+            change_rows += 1
+            ctx.progress("key change rows", change_rows, every=1000)
             user_id = row.get("user_id")
             if not user_id:
                 continue
@@ -290,6 +328,9 @@ def migrate_key_changes(ctx: MigrationContext) -> None:
             b(user_id),
         )
         ctx.count("key_change_entries")
+    ctx.detail(
+        f"key changes: rows={change_rows}, entries={ctx.stats.get('key_change_entries', 0)}"
+    )
 
 
 def migrate_e2ee(ctx: MigrationContext) -> None:

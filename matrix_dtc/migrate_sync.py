@@ -27,7 +27,10 @@ def migrate_receipts(ctx: MigrationContext) -> None:
     if db is None or not db.has_table("syncapi_receipts"):
         return
     private_reads: dict[tuple[str, str], int] = {}
+    processed = 0
     for row in db.iter_rows("syncapi_receipts", "id"):
+        processed += 1
+        ctx.progress("receipt rows", processed, every=1000)
         room_id = row.get("room_id")
         receipt_type = row.get("receipt_type")
         user_id = row.get("user_id")
@@ -77,13 +80,20 @@ def migrate_receipts(ctx: MigrationContext) -> None:
             private_key,
             u64(ctx.next_id()),
         )
+    ctx.detail(
+        f"receipts: rows={processed}, public={ctx.stats.get('read_receipts', 0)}, "
+        f"private={len(private_reads)}"
+    )
 
 
 def migrate_notification_counts(ctx: MigrationContext) -> None:
     db = ctx.source.try_db("syncapi")
     if db is None or not db.has_table("syncapi_notification_data"):
         return
+    processed = 0
     for row in db.iter_rows("syncapi_notification_data"):
+        processed += 1
+        ctx.progress("notification count rows", processed, every=1000)
         user_id = row.get("user_id")
         room_id = row.get("room_id")
         if not user_id or not room_id:
@@ -96,13 +106,20 @@ def migrate_notification_counts(ctx: MigrationContext) -> None:
         if highlight_count > 0:
             ctx.put("userroomid_highlightcount", key, u64(highlight_count))
         ctx.count("notification_count_rows")
+    ctx.detail(
+        f"notification counts: rows={processed}, "
+        f"written={ctx.stats.get('notification_count_rows', 0)}"
+    )
 
 
 def migrate_to_device(ctx: MigrationContext) -> None:
     db = ctx.source.try_db("syncapi")
     if db is None or not db.has_table("syncapi_send_to_device"):
         return
+    processed = 0
     for row in db.iter_rows("syncapi_send_to_device", "id"):
+        processed += 1
+        ctx.progress("to-device rows", processed, every=1000)
         user_id = row.get("user_id")
         device_id = row.get("device_id")
         content_raw = row.get("content")
@@ -127,13 +144,20 @@ def migrate_to_device(ctx: MigrationContext) -> None:
             json_bytes(event),
         )
         ctx.count("to_device_events")
+    ctx.detail(
+        f"to-device: rows={processed}, migrated={ctx.stats.get('to_device_events', 0)}, "
+        f"invalid={ctx.stats.get('to_device_invalid', 0)}, "
+        f"incomplete={ctx.stats.get('to_device_incomplete', 0)}"
+    )
 
 
 def migrate_filters(ctx: MigrationContext) -> None:
     db = ctx.source.try_db("syncapi")
     if db is None or not db.has_table("syncapi_filter"):
         return
+    processed = 0
     for row in db.iter_rows("syncapi_filter"):
+        processed += 1
         localpart = row.get("localpart")
         filter_id = row.get("id")
         raw_filter = row.get("filter")
@@ -155,6 +179,10 @@ def migrate_filters(ctx: MigrationContext) -> None:
             json_bytes(filter_obj),
         )
         ctx.count("sync_filters")
+    ctx.detail(
+        f"sync filters: rows={processed}, migrated={ctx.stats.get('sync_filters', 0)}, "
+        f"invalid={ctx.stats.get('filters_invalid', 0)}"
+    )
 
 
 def migrate_sync(ctx: MigrationContext) -> None:

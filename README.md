@@ -68,6 +68,7 @@
 | --skip-media / --skip-e2ee / --skip-sync | 跳过对应模块 |
 | --full-verify | 校验每一个 PDU，而不只是抽样 500 条 |
 | --report | 输出 JSON 格式的迁移报告 |
+| -v / --verbose | 显示详细进度：阶段耗时与统计增量、逐房间统计、逐媒体文件、逐项校验结果 |
 
 ## 数据库来源解析
 

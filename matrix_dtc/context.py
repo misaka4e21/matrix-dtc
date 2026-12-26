@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,8 @@ class MigrationContext:
     stats: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     report: dict[str, Any] = field(default_factory=dict)
+    verbose: bool = False
+    _started_at: float = field(default_factory=time.monotonic, init=False, repr=False)
 
     @property
     def server_name(self) -> str:
@@ -43,6 +46,29 @@ class MigrationContext:
 
     def warn(self, message: str) -> None:
         self.warnings.append(message)
+
+    def detail(self, message: str) -> None:
+        if self.verbose:
+            elapsed = time.monotonic() - self._started_at
+            print(
+                f"[dtc] [verbose +{elapsed:6.2f}s] {message}",
+                flush=True,
+            )
+
+    def progress(
+        self,
+        label: str,
+        count: int,
+        total: int | None = None,
+        every: int = 1000,
+    ) -> None:
+        if not self.verbose:
+            return
+        if count <= 0:
+            return
+        if count in (1, total) or (every > 0 and count % every == 0):
+            suffix = f"/{total}" if total is not None else ""
+            self.detail(f"{label}: {count}{suffix}")
 
     def count(self, name: str, quantity: int = 1) -> None:
         self.stats[name] = self.stats.get(name, 0) + quantity

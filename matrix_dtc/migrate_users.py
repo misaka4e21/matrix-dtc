@@ -50,7 +50,10 @@ def migrate_accounts(ctx: MigrationContext) -> None:
         for row in db.iter_rows("userapi_profiles"):
             profiles[(str(row.get("localpart")), str(row.get("server_name")))] = row
 
+    processed = 0
     for row in db.iter_rows("userapi_accounts"):
+        processed += 1
+        ctx.progress("accounts rows", processed, every=500)
         localpart = str(row.get("localpart"))
         server_name = str(row.get("server_name"))
         user_id = ctx.user_id(localpart, server_name)
@@ -101,6 +104,10 @@ def migrate_accounts(ctx: MigrationContext) -> None:
         ctx.put("userid_password", b(server_user), b(""))
         ctx.local_users.add(server_user)
         ctx.count("server_user_created")
+    ctx.detail(
+        f"accounts: processed={processed}, local={len(ctx.local_users)}, "
+        f"admins={len(ctx.admins)}"
+    )
 
 
 def migrate_devices(ctx: MigrationContext) -> None:
@@ -111,7 +118,10 @@ def migrate_devices(ctx: MigrationContext) -> None:
 
     versions: dict[str, int] = {}
     seen_devices: set[tuple[str, str]] = set()
+    processed = 0
     for row in db.iter_rows("userapi_devices"):
+        processed += 1
+        ctx.progress("device rows", processed, every=500)
         localpart = row.get("localpart")
         server_name = row.get("server_name") or ctx.server_name
         user_id = _local_user_from_parts(ctx, localpart, server_name)
@@ -162,13 +172,21 @@ def migrate_devices(ctx: MigrationContext) -> None:
     for user_id, count in versions.items():
         ctx.put("userid_devicelistversion", b(user_id), u64(count))
         ctx.put("userid_lastonetimekeyupdate", b(user_id), u64(ctx.next_id()))
+    ctx.detail(
+        f"devices: rows={processed}, devices={len(seen_devices)}, "
+        f"access_tokens={ctx.stats.get('access_tokens', 0)}"
+    )
 
 
 def migrate_account_data(ctx: MigrationContext) -> None:
     db = ctx.source.db("userapi")
     if not db.has_table("userapi_account_datas"):
         return
+    processed = 0
+    migrated = 0
     for row in db.iter_rows("userapi_account_datas"):
+        processed += 1
+        ctx.progress("account data rows", processed, every=1000)
         localpart = row.get("localpart")
         server_name = row.get("server_name") or ctx.server_name
         user_id = _local_user_from_parts(ctx, localpart, server_name)
@@ -195,13 +213,18 @@ def migrate_account_data(ctx: MigrationContext) -> None:
         lookup_key = tuple_key(opt(room_id), b(user_id), b(event_type))
         ctx.put("roomusertype_roomuserdataid", lookup_key, account_data_id)
         ctx.count("account_data_events")
+        migrated += 1
+    ctx.detail(f"account data: rows={processed}, migrated={migrated}")
 
 
 def migrate_pushers(ctx: MigrationContext) -> None:
     db = ctx.source.db("userapi")
     if not db.has_table("userapi_pushers"):
         return
+    processed = 0
     for row in db.iter_rows("userapi_pushers"):
+        processed += 1
+        ctx.progress("pusher rows", processed, every=500)
         user_id = _local_user_from_parts(
             ctx, row.get("localpart"), row.get("server_name") or ctx.server_name
         )
@@ -243,13 +266,16 @@ def migrate_pushers(ctx: MigrationContext) -> None:
                 device_id = None
             if device_id:
                 ctx.put("pushkey_deviceid", b(str(pushkey)), b(device_id))
+    ctx.detail(f"pushers: rows={processed}, migrated={ctx.stats.get('pushers', 0)}")
 
 
 def migrate_threepids(ctx: MigrationContext) -> None:
     db = ctx.source.db("userapi")
     if not db.has_table("userapi_threepids"):
         return
+    processed = 0
     for row in db.iter_rows("userapi_threepids"):
+        processed += 1
         if str(row.get("medium") or "email") != "email":
             continue
         server_name = row.get("server_name") or ctx.server_name
@@ -262,6 +288,9 @@ def migrate_threepids(ctx: MigrationContext) -> None:
         ctx.put("localpart_email", b(str(localpart)), b(str(threepid)))
         ctx.put("email_localpart", b(str(threepid)), b(str(localpart)))
         ctx.count("email_threepids")
+    ctx.detail(
+        f"email threepids: rows={processed}, migrated={ctx.stats.get('email_threepids', 0)}"
+    )
 
 
 def _token_expires(row: dict[str, Any], ctx: MigrationContext) -> Any:
@@ -294,7 +323,9 @@ def migrate_registration_tokens(ctx: MigrationContext) -> None:
     if not db.has_table("userapi_registration_tokens"):
         return
     creator = sorted(ctx.admins)[0] if ctx.admins else ctx.user_id("conduit", ctx.server_name)
+    processed = 0
     for row in db.iter_rows("userapi_registration_tokens"):
+        processed += 1
         token = row.get("token")
         if not token:
             continue
@@ -307,6 +338,10 @@ def migrate_registration_tokens(ctx: MigrationContext) -> None:
             info["expires"] = expires
         ctx.put("registrationtoken_info", b(str(token)), json_bytes(info))
         ctx.count("registration_tokens")
+    ctx.detail(
+        f"registration tokens: rows={processed}, "
+        f"migrated={ctx.stats.get('registration_tokens', 0)}"
+    )
 
 
 def _appservice_json(registration: dict[str, Any]) -> dict[str, Any] | None:
@@ -370,6 +405,7 @@ def migrate_appservices(ctx: MigrationContext) -> None:
                 ctx.put("userid_password", b(sender), b(""))
                 ctx.local_users.add(sender)
         ctx.count("appservices")
+    ctx.detail(f"appservices: migrated={ctx.stats.get('appservices', 0)}")
 
 
 def migrate_users(ctx: MigrationContext) -> None:

@@ -74,7 +74,7 @@ class RocksDictStore(MapStore):
 
     def __init__(self, path: str | Path) -> None:
         try:
-            from rocksdict import Options, Rdict
+            from rocksdict import DBCompressionType, Options, Rdict
         except ImportError as exc:  # pragma: no cover - depends on environment
             raise RuntimeError(
                 "rocksdict is required to write a real RocksDB database. "
@@ -90,8 +90,24 @@ class RocksDictStore(MapStore):
             existing = list(list_cf(str(self._path)))
 
         names = sorted(set(existing) | set(ALL_MAP_NAMES) | {"default"})
-        cfs = {name: Options(raw_mode=True) for name in names}
-        opts = Options(raw_mode=True)
+
+        def make_options() -> "Options":
+            options = Options(raw_mode=True)
+            # Continuwuity is built without RocksDB's Snappy support. The
+            # rocksdict default would write Snappy-compressed SST files, which
+            # makes Continuwuity fail during compaction with
+            # "Snappy not supported in this build". Write zstd instead, matching
+            # Continuwuity's default rocksdb_compression_algo.
+            compression = DBCompressionType.zstd()
+            options.set_compression_type(compression)
+            try:
+                options.set_bottommost_compression_type(compression)
+            except AttributeError:
+                pass
+            return options
+
+        cfs = {name: make_options() for name in names}
+        opts = make_options()
         opts.create_if_missing(True)
         opts.create_missing_column_families(True)
 
@@ -104,7 +120,7 @@ class RocksDictStore(MapStore):
             for name in names:
                 if name != "default":
                     try:
-                        self._db.create_column_family(name, Options(raw_mode=True))
+                        self._db.create_column_family(name, make_options())
                     except Exception:
                         pass
         self._handles = {name: self._db.get_column_family(name) for name in names}

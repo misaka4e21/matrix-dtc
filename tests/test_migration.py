@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -779,18 +781,34 @@ class MigrationTests(unittest.TestCase):
     def test_config_generation(self) -> None:
         ctx, store, source = self._run_memory_migration()
         try:
+            self.config.raw["global"]["well_known_client_name"] = "https://matrix.example.org"
+            self.config.raw["global"]["well_known_server_name"] = f"{SERVER}:8448"
             text = self.config.generate_continuwuity_config(
                 self.root / "cw-data", sorted(ctx.admins)
             )
             parsed = tomllib.loads(text)
-            self.assertEqual(parsed["server_name"], SERVER)
-            self.assertTrue(parsed["allow_registration"])
-            self.assertTrue(parsed["allow_federation"])
-            self.assertEqual(parsed["admins_list"], [ALICE])
-            self.assertEqual(parsed["default_room_version"], "10")
-            self.assertIn("ed25519:old", parsed["old_verify_keys"])
-            self.assertEqual(parsed["old_verify_keys"]["ed25519:old"]["expired_ts"], 1600000000000)
-            self.assertFalse(parsed["old_verify_keys"]["ed25519:old"]["key"].endswith("="))
+            self.assertNotIn("server_name", parsed)
+            self.assertIn("global", parsed)
+            global_config = parsed["global"]
+            self.assertEqual(global_config["server_name"], SERVER)
+            self.assertTrue(global_config["allow_registration"])
+            self.assertTrue(global_config["allow_federation"])
+            self.assertEqual(global_config["admins_list"], [ALICE])
+            self.assertEqual(global_config["default_room_version"], "10")
+            self.assertIn("ed25519:old", global_config["old_verify_keys"])
+            self.assertEqual(
+                global_config["old_verify_keys"]["ed25519:old"]["expired_ts"],
+                1600000000000,
+            )
+            self.assertFalse(
+                global_config["old_verify_keys"]["ed25519:old"]["key"].endswith("=")
+            )
+            self.assertEqual(
+                global_config["well_known"]["client"], "https://matrix.example.org"
+            )
+            self.assertEqual(
+                global_config["well_known"]["server"], f"{SERVER}:8448"
+            )
         finally:
             source.close()
 
@@ -1002,6 +1020,36 @@ conn.close()
             content_disposition_for_upload("application/octet-stream", None),
             "attachment",
         )
+
+    def test_verbose_cli(self) -> None:
+        from matrix_dtc.cli import main
+
+        report_path = self.root / "verbose-report.json"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(
+                [
+                    "--dendrite-config",
+                    str(self.config_path),
+                    "--database-path",
+                    str(self.root / "cw-verbose"),
+                    "--dry-run",
+                    "--report",
+                    str(report_path),
+                    "-v",
+                ]
+            )
+        self.assertEqual(code, 0)
+        text = output.getvalue()
+        self.assertIn("[verbose", text)
+        self.assertIn("stage start: users", text)
+        self.assertIn("stage done: users", text)
+        self.assertIn("room !room:example.org:", text)
+        self.assertIn("media 1: mxc://example.org/mediaabc", text)
+        self.assertIn("verify database_version: OK", text)
+        self.assertIn("stage done: verification", text)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertTrue(report["ok"])
 
 
 if __name__ == "__main__":

@@ -111,8 +111,13 @@ def migrate_media(ctx: MigrationContext) -> None:
     target_dir = ctx.database_path / "media"
     if not ctx.dry_run:
         target_dir.mkdir(parents=True, exist_ok=True)
+    ctx.detail(f"media source: {source_base}")
+    ctx.detail(f"media target: {target_dir} (dry_run={ctx.dry_run})")
 
+    processed = 0
+    copied = 0
     for row in db.iter_rows("mediaapi_media_repository"):
+        processed += 1
         media_id = row.get("media_id")
         origin = row.get("media_origin")
         base64hash = row.get("base64hash")
@@ -153,6 +158,11 @@ def migrate_media(ctx: MigrationContext) -> None:
                     os.utime(target_path, (seconds, seconds))
                 except (OSError, TypeError, ValueError):
                     pass
+        copied += 1
+        ctx.detail(
+            f"media {copied}: {mxc} content_type={content_type} "
+            f"disposition={disposition!r} source={source_path} -> {target_path.name}"
+        )
 
         user_id = row.get("user_id")
         if user_id:
@@ -166,3 +176,9 @@ def migrate_media(ctx: MigrationContext) -> None:
     if db.has_table("mediaapi_thumbnail"):
         for _ in db.iter_rows("mediaapi_thumbnail"):
             ctx.count("media_thumbnails_skipped")
+    ctx.detail(
+        f"media: rows={processed}, migrated={copied}, "
+        f"skipped={ctx.stats.get('media_skipped', 0)}, "
+        f"missing={ctx.stats.get('media_missing_files', 0)}, "
+        f"thumbnails_skipped={ctx.stats.get('media_thumbnails_skipped', 0)}"
+    )

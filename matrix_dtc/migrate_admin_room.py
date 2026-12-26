@@ -180,6 +180,9 @@ def migrate_admin_room(ctx: MigrationContext) -> None:
             f"local alias #{ADMIN_LOCALPART}:{ctx.server_name} already exists; "
             "admin room was not created"
         )
+        ctx.detail(
+            f"admin room skipped: alias #{ADMIN_LOCALPART}:{ctx.server_name} already exists"
+        )
         return
 
     try:
@@ -404,3 +407,7 @@ def migrate_admin_room(ctx: MigrationContext) -> None:
     ctx.count("rooms")
     ctx.count("room_events", len(records))
     ctx.count("room_aliases")
+    ctx.detail(
+        f"admin room created: room_id={room_id}, alias={admin_alias}, "
+        f"events={len(records)}, owner={server_user}"
+    )

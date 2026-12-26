@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from .config import DendriteConfig
 from .context import MigrationContext
@@ -25,7 +27,42 @@ from .verify import verify_migration
 
 
 def _log(message: str) -> None:
-    print(f"[dendrite2continuwuity] {message}", flush=True)
+    print(f"[dtc] {message}", flush=True)
+
+
+def _redact_dsn(dsn: str) -> str:
+    dsn = dsn.strip()
+    if "://" in dsn:
+        try:
+            parts = urlsplit(dsn)
+            host = parts.hostname or ""
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            port = f":{parts.port}" if parts.port else ""
+            userinfo = f"{parts.username}:***@" if parts.username else ""
+            return urlunsplit(
+                (parts.scheme, f"{userinfo}{host}{port}", parts.path, parts.query, parts.fragment)
+            )
+        except ValueError:
+            pass
+    return re.sub(r"(?i)(password\s*=\s*)(\S+)", r"\1***", dsn)
+
+
+def _run_stage(ctx: MigrationContext, name: str, action) -> None:
+    before = dict(ctx.stats)
+    started = time.monotonic()
+    ctx.detail(f"stage start: {name}")
+    action()
+    elapsed = time.monotonic() - started
+    delta = {
+        key: ctx.stats.get(key, 0) - before.get(key, 0)
+        for key in set(before) | set(ctx.stats)
+    }
+    delta_text = ", ".join(
+        f"{key}={value}" for key, value in sorted(delta.items()) if value
+    )
+    suffix = f" [{delta_text}]" if delta_text else ""
+    ctx.detail(f"stage done: {name} ({elapsed:.2f}s){suffix}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -96,6 +133,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Write the migration report as JSON to this path",
     )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Show detailed progress for stages, rooms, media and verification checks",
+    )
     return parser
 
 
@@ -162,27 +205,52 @@ def run(args: argparse.Namespace) -> int:
         counter=Counter(existing_counter),
         database_path=database_path,
         dry_run=dry_run,
+        verbose=bool(args.verbose),
     )
     ctx.warnings.extend(config.warnings)
+    ctx.detail(f"Dendrite config: {config.path}")
+    ctx.detail(f"Dendrite workdir: {config.workdir}")
+    ctx.detail(f"server_name: {config.server_name}")
+    ctx.detail(f"signing key: {signing_key_id}")
+    if hasattr(store, "_path"):
+        ctx.detail(f"store: {type(store).__name__} -> {getattr(store, '_path')}")
+    else:
+        ctx.detail(f"store: {type(store).__name__}")
+    ctx.detail(
+        f"target database path: {database_path} (dry_run={dry_run}, "
+        f"existing_counter={existing_counter})"
+    )
+    for component, dsn in sorted(config.component_dsns().items()):
+        ctx.detail(f"source {component}: {_redact_dsn(dsn)}")
+    if args.skip_e2ee:
+        ctx.detail("E2EE migration will be skipped (--skip-e2ee)")
+    if args.skip_media:
+        ctx.detail("media migration will be skipped (--skip-media)")
+    if args.skip_sync:
+        ctx.detail("sync auxiliary migration will be skipped (--skip-sync)")
 
     try:
-        initialize_global(ctx, signing_key_id, signing_seed)
+        _run_stage(
+            ctx,
+            "global initialization",
+            lambda: initialize_global(ctx, signing_key_id, signing_seed),
+        )
         _log("migrating users, devices, account data and pushers...")
-        migrate_users(ctx)
+        _run_stage(ctx, "users", lambda: migrate_users(ctx))
         if not args.skip_e2ee:
             _log("migrating E2EE keys and key backups...")
-            migrate_e2ee(ctx)
+            _run_stage(ctx, "e2ee", lambda: migrate_e2ee(ctx))
         _log("migrating rooms, events, state and memberships...")
-        migrate_rooms(ctx)
+        _run_stage(ctx, "rooms", lambda: migrate_rooms(ctx))
         _log("creating admin room...")
-        migrate_admin_room(ctx)
+        _run_stage(ctx, "admin room", lambda: migrate_admin_room(ctx))
         if not args.skip_media:
             _log("migrating media...")
-            migrate_media(ctx)
+            _run_stage(ctx, "media", lambda: migrate_media(ctx))
         if not args.skip_sync:
             _log("migrating receipts, notifications and to-device messages...")
-            migrate_sync(ctx)
-        finalize_global(ctx)
+            _run_stage(ctx, "sync auxiliary", lambda: migrate_sync(ctx))
+        _run_stage(ctx, "global finalization", lambda: finalize_global(ctx))
         if ctx.stats.get("accounts_with_unusable_bcrypt_password"):
             ctx.warn(
                 f"{ctx.stats['accounts_with_unusable_bcrypt_password']} local account(s) "
@@ -205,7 +273,15 @@ def run(args: argparse.Namespace) -> int:
                 "not migrated; continuwuity will regenerate them on demand."
             )
         _log("running verification...")
-        verification = verify_migration(ctx, store, full=args.full_verify)
+        verification_holder: dict[str, object] = {}
+        _run_stage(
+            ctx,
+            "verification",
+            lambda: verification_holder.setdefault(
+                "result", verify_migration(ctx, store, full=args.full_verify)
+            ),
+        )
+        verification = verification_holder["result"]
 
         config_written = None
         if args.config_out is not None and not dry_run:
@@ -216,6 +292,7 @@ def run(args: argparse.Namespace) -> int:
                 encoding="utf-8",
             )
             config_written = str(config_out)
+            ctx.detail(f"wrote Continuwuity config: {config_out}")
 
         report = {
             "ok": verification["ok"],
@@ -234,6 +311,7 @@ def run(args: argparse.Namespace) -> int:
                 json.dumps(report, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",
             )
+            ctx.detail(f"wrote migration report: {args.report}")
 
         _log(
             "done: "

@@ -53,6 +53,7 @@ def verify_migration(
 
     def check(name: str, ok: bool, detail: str = "") -> bool:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
+        ctx.detail(f"verify {name}: {'OK' if ok else 'FAIL'}{' - ' + detail if detail else ''}")
         if not ok:
             issues.append(f"{name}: {detail}")
         return bool(ok)
@@ -183,7 +184,10 @@ def verify_migration(
 
     state_entries = list(_iter_items(store, "statehash_shortstatehash"))
     bad_hashes = 0
+    state_checked = 0
     for digest, sid_raw in state_entries:
+        state_checked += 1
+        ctx.progress("state hashes verified", state_checked, every=10000)
         if len(digest) != 32 or len(sid_raw) != 8:
             bad_hashes += 1
             continue
@@ -240,6 +244,7 @@ def verify_migration(
         if not full and seen_pdus >= 500:
             break
         seen_pdus += 1
+        ctx.progress("PDUs checked", seen_pdus, every=10000)
         pdu_checks += 1
         if len(pdu_id) != 16:
             bad_pdus += 1
@@ -281,7 +286,10 @@ def verify_migration(
     # Media metadata key shape and files.
     bad_media = 0
     media_dir = ctx.database_path / "media"
+    media_checked = 0
     for key, _value in _iter_items(store, "mediaid_file"):
+        media_checked += 1
+        ctx.progress("media metadata verified", media_checked, every=1000)
         parts = key.split(SEP)
         if len(parts) != 4 or len(parts[1]) != 8:
             bad_media += 1
